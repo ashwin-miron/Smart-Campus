@@ -2,12 +2,9 @@
 # Smart Campus Sensor & Room Management API
 
 ## Overview
+This is a RESTful application created using JAX-RS (Jersey 2.32) and deployed in an Apache Tomcat server. This application has no database; it holds all the information in memory by means of static collections of Hashmaps contained in the DataStore.java class.
 
-A RESTful API built with **JAX-RS (Jersey 2.32)** deployed on **Apache Tomcat** for managing campus rooms and IoT sensors. No database is used — all data is stored in-memory using static `HashMap` collections in `DataStore.java`.
-
-The API manages three core entities: **Room**, **Sensor**, and **SensorReading**, reflecting the physical structure of the Smart Campus where rooms contain sensors that produce timestamped readings.
-
----
+Three main types of objects are managed by the application – these are Room, Sensor and SensorReading and reflect the architecture of the Smart Campus where each room holds sensors that give readings at a certain mom
 
 ## How to Build and Run
 
