@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Smart Campus Sensor & Room Management API
 
 ## Overview
@@ -281,3 +282,6 @@ Manually inserting `LOGGER.info()` calls into every resource method would mean:
 - **Maintenance overhead:** Changing the log format requires editing every resource class.
 
 Using a JAX-RS filter applies the logging concern once, at the edge of the request pipeline, to every request automatically — including future endpoints added later. As stated in the Week 09 lecture: *"By adding filters today, you are taking the first step towards building observable cloud systems."* In production, these logs would be directed into log aggregation tools like the ELK stack (Elasticsearch, Logstash, Kibana) or AWS CloudWatch for enterprise-level observability.
+=======
+# Smart-Campus
+>>>>>>> 9ad64d4a74cd22545867a45364ae3af496661e95
