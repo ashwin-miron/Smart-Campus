@@ -164,121 +164,136 @@ SmartCampusAPI/
 
 ## Report: Answers to Coursework Questions
 
----
+Part 1: Service Architecture & Setup
+Q1.1 — JAX-RS Resource Lifecycle and In-Memory Data Management
+Question:
+Explain the default lifecycle of a JAX-RS Resource class. Is a new instance instantiated for every incoming request, or does the runtime treat it as a singleton? How does this impact the management and synchronisation of in-memory data structures?
 
-### Part 1.1 — JAX-RS Resource Lifecycle and In-Memory Data Management
+Answer:
+By default, the JAX-RS resource class has a lifecycle of request scope, meaning that a new instance of the resource class will be instantiated for every HTTP request and then destroyed after sending the response back to the client. However, if we want to define the lifecycle of singleton, we need to annotate the resource class with the @Singleton annotation. The impact of using request scope on the shared data is that every time a new request comes, the application will instantiate a new resource class instance, which means the shared data in the instance variable will be instantiated and destroyed at the end of the request. In our application, the data, such as rooms, sensors, and reading values, is stored in the DataStore class, and they are static variables.
 
-By default, JAX-RS resource classes are **request-scoped**: the runtime creates a brand-new instance of each resource class for every incoming HTTP request, and discards it once the response is sent. This is the default lifecycle defined by the JAX-RS specification, in contrast to a singleton where one instance handles all requests.
+Thread safety and race conditions: In Apache Tomcat, HTTP requests that arrive concurrently are executed by different threads, implying that several instances of resources can use the DataStore at the same time. A HashMap does not have thread-safety capabilities — two threads writing to the HashMap concurrently can cause corruption in the internal state of the HashMap or even throw a ConcurrentModificationException. In practice, this will be substituted by ConcurrentHashMap, which allows for safe access in parallel by multiple threads.
 
-**Impact on shared data:** Because each request gets a fresh resource object, any data stored as an instance field on the resource class would be created and immediately lost when the request ends. This is why all shared data in this project lives in `DataStore.java` as `public static final` fields — static fields belong to the class itself, not to any instance, so they persist for the full lifetime of the application regardless of how many resource instances are created and destroyed.
 
-**Thread-safety and race conditions:** The Tomcat servlet container handles concurrent requests on separate threads, meaning multiple resource instances can access `DataStore` simultaneously. The current implementation uses `HashMap`, which is not thread-safe — concurrent writes could corrupt the map or cause a `ConcurrentModificationException`. In a production system, this would be replaced with `ConcurrentHashMap`, which allows safe simultaneous access across threads. The `computeIfAbsent` call in `SensorReadingResource` already uses a thread-safe pattern for initialising reading lists.
+Q1.2 — HATEOAS and Hypermedia-Driven Design
+Question:
+Why is the provision of Hypermedia (links and navigation within responses) considered a hallmark of advanced RESTful design (HATEOAS)? How does this benefit client developers compared to static documentation?
 
----
+Answer:
+The concept of HATEOAS, Hypermedia As The Engine Of Application State, implies that API responses must have embedded links, rather than just the data itself. This aspect is illustrated in the example of the Smart Campus API, whose discovery endpoint is found at GET /api/v1/. The link provided contains the URLs of /rooms and /sensors in an object labeled as '_links.' All that a client must know is this starting URL; the rest of it is discoverable from there onwards.
 
-### Part 1.2 — HATEOAS and Hypermedia
+Why it is considered advanced REST: With static documentation, changes to the server URLs render the documentation instantly useless. However, with HATEOAS, the API is self-documenting, and navigable paths are communicated in every response. By using hypermedia links, a client can navigate all around the API with no need for hardcoded URL beyond the root URL itself. Thus, if the server changes the URL structure, this will not affect the clients which are navigating via hypermedia links.
+Benefits over static documentation: 
+Clients get an always-up-to-date mapping of the API as part of the response itself. 
+This avoids having outdated information in your code due to delayed documentation and allows independent evolution of the client and the server – which is one of the constraints of RESTful architectures. 
+That’s the reason why the introduction of HATEOAS represents Level 3, or the most mature state of REST API development, according to the Richardson Maturity Model.
 
-HATEOAS (Hypermedia As The Engine Of Application State) means that API responses include embedded links (`_links`) pointing to related resources and available actions, rather than just returning raw data. The discovery endpoint at `GET /api/v1/` returns a `_links` map containing the URLs for `/rooms` and `/sensors`, so a client only needs to know the single entry point and can discover everything else from there.
+Part 2: Room Management
+Q2.1 — Returning IDs Only vs Full Objects in List Responses
+Question:
+When returning a list of rooms, what are the implications of returning only IDs versus returning the full room objects? Consider network bandwidth and client-side processing.
 
-**Why it is a hallmark of advanced RESTful design:** Static documentation becomes outdated as soon as API URLs change. With HATEOAS, the API is self-describing — the server communicates navigable paths directly within its responses. A client that follows links from responses can traverse the entire API without hard-coding any URLs beyond the entry point. This creates loose coupling between client and server: if the server restructures its URL scheme, the client following hypermedia links adapts automatically, whereas a client with hard-coded URLs breaks.
+Answer:
+A response that delivers only ids (["ENG-101", "MED-202"]) is characterised by small payload size, low serialisation overhead, and low response time. The downside is that each individual id requires its GET request for delivering the required data, resulting in the N+1 request problem. Therefore, 50 ids will require 51 requests in the case of a list of 50 rooms. Each request is characterised by latency as a result of DNS resolution, TCP connection, HTTP overhead, and serialisation.
 
-**Benefit over static documentation for client developers:** Client developers interact with a living, always-accurate map of the API embedded in the responses themselves rather than relying on external documentation that may lag behind the implementation. This is why HATEOAS is considered the most mature level of REST API design.
+On the other hand, returning full objects may be slightly more cumbersome but will help retrieve all the required information in one single request. For example, GET /api/v1/rooms in the Smart Campus API delivers a Room object that contains id, name, capacity, and sensorIds. Therefore, where there is a need to display the room names and capacities instantly in the facilities management dashboard application, this would be the appropriate action to take.
 
----
+Full object responses have higher latencies compared to the ID-only responses, but their advantage is clear when the client requires information across multiple fields as in a list view.
 
-### Part 2.1 — Returning IDs Only vs Full Objects in List Responses
+Q2.2 — DELETE Idempotency
+Question:
+Is the DELETE operation idempotent in your implementation? Provide a detailed justification by describing what happens if a client sends the same DELETE request multiple times.
 
-Returning only IDs (e.g., `["ENG-101", "MED-202"]`) produces tiny payloads but forces the client to issue a separate GET request for every ID to retrieve the actual data — the **N+1 request problem**. For a list of 50 rooms, that means 51 network round-trips, dramatically increasing total latency.
+Answer:
+In fact, yes, DELETE is an idempotent method according to this implementation. 
+Scenario for room STF-010, which is not bound to any sensors:
+•	DELETE /api/v1/rooms/STF-010 - Room exists but has no sensors -> room gets deleted from DataStore.rooms -> 204 No Content;
+•	DELETE /api/v1/rooms/STF-010 - Room STF-010 does not exist -> room does not exist anymore -> 404 Not Found.
 
-Returning full room objects is larger in payload size but allows the client to retrieve all needed information in a single request. This is the approach used in `GET /api/v1/rooms`, which returns the complete `Room` object for each entry including `id`, `name`, `capacity`, and `sensorIds`. For a facilities management dashboard that needs to display room names and capacities immediately, this is the correct approach. The trade-off only favours IDs in cases where the client genuinely only needs identifiers, such as a parent-child relationship where listing child IDs is sufficient.
+The server state after two consecutive calls will be the same because there is no such resource on the server anymore. Even though the HTTP response codes differ (204 and 404), the resource state is the same, and it does not exist anymore. Hence, the DELETE operation complies with idempotency as required. It guarantees that if a client repeats the request after a network timeout, it will not accidentally affect any other resources by mistake, which is the whole point of idempotence.
 
----
+Also, worth mentioning is that the attempt to delete a room containing sensors (for example, ENG-101 with sensors TEMP-101 and CO2-101 attached) throws RoomNotEmptyException, and this exception maps to HTTP 409 Conflict
 
-### Part 2.2 — Is DELETE Idempotent?
+Part 3: Sensor Operations & Linking
+Q3.1 — @Consumes and Content-Type Mismatch
+Question:
+We explicitly use the @Consumes(MediaType.APPLICATION_JSON) annotation on the POST method. Explain the technical consequences if a client attempts to send data in a different format, such as text/plain or application/xml.
 
-Yes, DELETE is idempotent in this implementation. An operation is idempotent when applying it multiple times produces the same server state as applying it once: `f(x) = f(f(x))`.
+Answer:
+With @Consumes(MediaType.APPLICATION_JSON) annotation defined on the POST /sensors resource method, when each request comes into the system, the JAX-RS runtime checks the value of the Content-Type header prior to execution of the method body. When the client sends Content-Type:text/plain or Content-Type:application/xml in its request header, there will be no match for any resource method that consumes these media types, and hence a 415 HTTP response message will be returned automatically by the runtime; there won't be an invocation of createSensor() method.
 
-**Scenario with room `STF-010`:**
-- **First DELETE:** Room `STF-010` exists and has no sensors → it is removed → server returns `204 No Content`.
-- **Second DELETE (same request):** Room `STF-010` no longer exists → server returns `404 Not Found`.
+It is important to note that the checking of @Consumes annotation belongs to the third stage of the three stages process that takes place in JAX-RS during handling a request by the JAX-RS runtime:
+•	Stage 1 - Path matching, finding the resource classes/methods annotated with @Path matching the request URI.
+•	Stage 2 – HTTP method matching, out of all candidates, finding methods annotated with @GET/ @POST/etc matching.
+•	Stage 3 – Media type matching, out of all candidates, finding methods with their @Consumes matching the request Content-Type and their @Produces matching the request Accept header.
 
-The **server state** after both calls is identical: the room does not exist. The HTTP response code differs (204 vs 404), but the outcome from the perspective of resource state is the same — the room is absent. This satisfies idempotency as defined in the HTTP specification. The client can safely retry a DELETE request after a network timeout without risk of accidentally deleting a different resource, which is exactly why idempotency matters in distributed systems where retries are common.
+A failure in media type matching in stage 3 leads to an HTTP 415 error. A failure in media production results in a 406 Not Acceptable error.
+Q3.2 — @QueryParam vs Path Segment for Type Filtering
+Question:
+You implemented filtering using @QueryParam. Contrast this with an alternative design where the type is part of the URL path. Why is the query parameter approach generally considered superior for filtering and searching collections?
 
----
+Answer:
+The Smart Campus API implements sensor filtering as GET /api/v1/sensors?type=CO2 using @QueryParam("type"). The alternative would be embedding the filter in the path, for example /api/v1/sensors/type/CO2. The query parameter approach is superior for the following reasons:
 
-### Part 3.1 — @Consumes and Content-Type Mismatch
+•	Semantic correctness: A path segment identifies a distinct named resource. CO2 is not a resource — it is a filter criterion applied to the sensors collection. Query parameters are semantically designed for optional modifiers on a resource representation, which is exactly what filtering is.
+•	Optionality: Query parameters are optional. The absence of the type query parameter indicates a request for all sensors; its presence is indicative of a filtered query. With a path parameter, two endpoints must be defined, each with its controller code for handling requests in their own way.
+•	Composability: Optional parameters combine well together with no modifications to the basic path required – e.g., "?type=CO2&status=ACTIVE". For path elements, more and more convoluted combinations have to be used, e.g., "/sensors/type/CO2/status/ACTIVE".
+•	REST convention: @PathParam identifies a specific resource by a unique identifier (such as a room ID in /rooms/{roomId}). @QueryParam configures or filters the representation returned by a resource — exactly the use case for type filtering.
 
-When `@Consumes(MediaType.APPLICATION_JSON)` is declared on the `POST /sensors` method, the JAX-RS runtime inspects the `Content-Type` header of every incoming request **before** the method body executes. If a client sends `Content-Type: text/plain` or `Content-Type: application/xml`, the runtime cannot find a matching method for that media type combination and automatically returns **HTTP 415 Unsupported Media Type**. The resource method is never invoked — this enforcement happens entirely within the JAX-RS request matching pipeline.
 
-This is part of the three-stage matching algorithm: path matching first, then HTTP verb, then media type via `@Consumes` and `@Produces`. A `@Consumes` mismatch produces 415; a `@Produces` mismatch (where the client's `Accept` header requests a format the method cannot produce) returns 406 Not Acceptable. This clean automatic handling means no application code needs to manually validate content types.
+Part 4: Deep Nesting with Sub-Resources
+Q4.1 — Sub-Resource Locator Pattern
+Question:
+Discuss the architectural benefits of the Sub-Resource Locator pattern. How does delegating logic to separate classes help manage complexity in large APIs compared to defining every nested path in one massive controller class?
 
----
+Answer:
+However, the subresource locator within the SensorResource is the method with @Path annotation "{/sensorId}/readings" and without any HTTP method annotation (@GET, @POST, et al). The sole purpose of this method is to instantiate the SensorReadingResource. Subsequent processing of this request will be performed by the newly instantiated class. The advantages of using such a design include the following:
 
-### Part 3.2 — @QueryParam vs Path Segment for Type Filtering
+•Separation of concerns: The class SensorResource deals with sensors; the class SensorReadingResource deals with readings. Thus, they have a single well-defined responsibility. If, for instance, something must be changed in reading management – say, adding pagination – then there is no chance that sensor management may suffer because of a programmer mistake.
+•Handling complexity: When developing a huge API that has dozens of sub-resources (sensors, alerts, calibrations, and readings), all functionality in one class becomes unmanageable. It makes no sense to place everything in a single file and have it tested and maintained. Instead, a subresource delegator pattern ensures that all functionality is located in separate files with clear responsibility. Thus, when you introduce yet another subresource (/sensors/{id}/alerts), a new class should be created.
+•Accurately modelled domain: The class hierarchy follows the URL structure where sensors have readings just like SensorResource instances create SensorReadingResource instances. The above implementation ensures that the code is self-explanatory for any new developer coming to work on the code base.
+•Flexible at runtime: Since the locator function has access to the path variable (sensorId), this is passed on to the sub-resource, hence giving the sub-resource context to run on. For example, the sub-resource (SensorReadingResource) takes sensorId and uses it to query for all its DataStore queries without needing URL parsing.
 
-`GET /api/v1/sensors?type=CO2` using `@QueryParam` is superior to embedding the filter in the path (`/sensors/type/CO2`) for the following reasons:
+If the definition of the above nested paths was done in a single controller using @GET @Path("/{sensorId}/readings"), the code would grow to become hundreds of lines of code with different functionalities. The controller would violate the Single Responsibility Principle.
 
-**Semantic correctness:** A path segment identifies a distinct resource. `CO2` is not a resource — it is a filter criterion applied to the sensors collection. Query parameters are semantically designed for optional modifiers on a resource representation.
+Part 5: Advanced Error Handling, Exception Mapping & Logging
+Q5.1 — HTTP 422 vs 404 for Missing Reference
+Question:
+Why is HTTP 422 often considered more semantically accurate than a standard 404 when the issue is a missing reference inside a valid JSON payload?
 
-**Optionality:** Query parameters are naturally optional. `GET /sensors` returns all sensors; `GET /sensors?type=CO2` filters them. The path-based approach would require two separate endpoint definitions with duplicated logic.
+Answer:
+In cases where a user registers a new sensor with a roomId that doesn't exist in the database, sending an HTTP 404 error would have been incorrect. An HTTP 404 error code is issued when the client requests a URL that does not exist on the server. In this case, POST /api/v1/sensors is a valid endpoint in the system, and there is no problem with it.
 
-**Composability:** Query parameters combine naturally for future extensions: `?type=CO2&status=ACTIVE`. Achieving equivalent filtering via path parameters requires increasingly awkward nested paths.
+What actually happened was that the JSON body contained a roomId field that pointed to a resource that did not exist. The appropriate HTTP code to use here would be 422 Unprocessable Entity, which indicates that even though the JSON body was valid, its content couldn't be processed because one of its fields referenced a non-existent resource.
 
-**REST convention:** As covered in the JAX-RS lectures, `@PathParam` identifies a specific resource (like a room by its ID), while `@QueryParam` configures or filters the representation returned — exactly the use case for type filtering.
+The distinction matters for client developers:
+•	A 404 response would cause the client to investigate whether the /sensors endpoint exists — sending them to check the wrong thing entirely.
+•	A 422 response, paired with the message from LinkedResourceNotFoundExceptionMapper ("Cannot register sensor. The referenced roomId does not exist"), tells the client precisely: your JSON was structurally valid, but the data inside it is semantically broken. Please fix the roomId field.
 
----
+The reason behind its creation in WebDAV (RFC 4918) and adoption in the REST API framework to describe validation errors is due to its semantically precise nature.
+Q5.2 — Security Risks of Exposing Stack Traces
+Question:
+From a cybersecurity standpoint, explain the risks associated with exposing internal Java stack traces to external API consumers. What specific information could an attacker gather from such a trace?
 
-### Part 4.1 — Sub-Resource Locator Pattern Benefits
+Answer:
+The revelation of the raw Java stack trace to the outside consumer of the API is a severe security flaw. This project's GenericExceptionMapper ensures that any uncaught Throwable object is captured, logged fully via LOGGER.log(Level.SEVERE, ..., ex), and that only the generic 500 error message is sent to the client. These mechanisms eliminate the following possible vectors of attack:
 
-The sub-resource locator in `SensorResource` is the method annotated with `@Path("/{sensorId}/readings")` but **no** HTTP method annotation. Its only job is to return a new instance of `SensorReadingResource`, which the JAX-RS runtime then uses to handle the remainder of the request including HTTP method dispatch.
+•Exposure of internal pathnames and packages: The stack trace reveals the absolute pathnames of files on the filesystem and their Java package names (com.smartcampus.resource.RoomResource.java:87). The hacker now has an entire blueprint of how the codebase is structured and may attempt injections or manipulations on specific classes.
+•Version detection: The names of various framework classes and their JARs (jersey-server-2.32.jar or jackson-databind-2.13.x) appear in the stack trace. The attacker will use this information to cross-check the CVE database for any bugs related to these particular library versions and plan exploits accordingly.
+•	Logic disclosure: Function calls and their arguments found in stack traces provide insight into the inner workings of an application and its business logic. For example, one can figure out which validations are missing or which conditions need to be satisfied.
+•Infrastructure fingerprinting: The inner workings of a servlet container such as Apache Tomcat become apparent when analyzing stack traces (org.apache.catalina.core.StandardWrapperValve, for instance). With the help of version numbers, it becomes easier to target the system and reduce the potential attack surface significantly.
+•SQL injection: Although we do not have any databases to consider, in the case of an SQL injection vulnerability, stack traces would contain table names, column names, and other information about SQL queries and statements used.
 
-**Benefits of this pattern:**
+GenericExceptionMapper uses a globally safe approach, where all details are logged internally but no sensitive data is sent to the client. Only an "unexpected error occurred" message is returned in the response body.
+Q5.3 — Why Filters are Better Than Manual Logging
+Question:
+Why is it advantageous to use JAX-RS filters for cross-cutting concerns like logging, rather than manually inserting Logger.info() statements inside every single resource method?
 
-**Separation of concerns:** `SensorResource` manages the sensor collection; `SensorReadingResource` manages the readings sub-collection. Each class has one clear responsibility. If the readings logic changes, only `SensorReadingResource` needs to be modified.
+Answer:
+In this project, the LoggingFilter has implemented both ContainerRequestFilter and ContainerResponseFilter within one @Provider annotation, which logs all requests and responses to the entire API without writing additional code for each method.
+Placing the LOGGER.info() statements manually in every resource method would have caused the following issues:
+•	Duplicate code (Violating DRY): Code repetition in all three resource classes would have led to duplicate code for each endpoint. For an API with 10 endpoints, one will have to repeat the logging statement 10 times.
+•	Unpredictability: Omitting the logging statement by mistake while implementing a new endpoint results in a logging hole and hence a production issue cannot be identified by correlating with logs in production.
+•	Violation of Single Responsibility: Resource methods are supposed to have the business logic implemented within them. Introducing other functionalities like logging in them violates the Single Responsibility Principle.
+•	High Cost of Maintenance: Any update to the log statement has to be applied to all resource methods. This makes maintenance cumbersome and expensive. With a filter, one edit suffices
 
-**Managing complexity in large APIs:** In a large system with dozens of nested paths, placing all logic in one controller creates an unmaintainable class. The sub-resource locator delegates complexity outward — each sub-resource class is focused, independently readable, and independently testable. Adding new sub-resources (e.g., `/sensors/{id}/alerts`) requires no changes to existing classes.
-
-**Accurate domain modelling:** The class hierarchy mirrors the URL hierarchy — sensors contain readings, just as `SensorResource` instantiates `SensorReadingResource`. This makes the codebase self-documenting.
-
----
-
-### Part 5.1 — Why HTTP 422 is More Accurate than 404
-
-When a client registers a new sensor with a `roomId` that does not exist, HTTP 404 (Not Found) would be semantically misleading. A 404 response means the **requested URL** was not found on the server. Here, the URL `POST /api/v1/sensors` is perfectly valid and the endpoint exists.
-
-The problem is that the **content of the JSON payload** contains a reference field (`roomId`) that points to a non-existent resource. HTTP 422 Unprocessable Entity means the request was syntactically correct and the server understood the content type, but the **semantic content** of the payload could not be processed — precisely because a field within it references something that does not exist.
-
-Using 422 gives the client precise, actionable feedback: your JSON was valid, but the data inside it is semantically broken. A 404 would mislead the client into thinking the sensor registration endpoint itself was missing, sending them to check the wrong thing entirely.
-
----
-
-### Part 5.2 — Security Risks of Exposing Stack Traces
-
-Exposing raw Java stack traces to external API consumers is a serious security vulnerability as highlighted in the Week 08 lecture:
-
-**1. Internal path disclosure:** Stack traces reveal full file system paths and package names (e.g., `com.smartcampus.resource.RoomResource.java:87`), giving an attacker a complete map of the codebase structure to target specific classes.
-
-**2. Library and version fingerprinting:** Framework class names and JAR versions appear in stack traces (e.g., `jersey-server-2.32`, `jackson-databind-2.x`). An attacker can look up published CVEs for those exact versions and craft targeted exploits.
-
-**3. Business logic exposure:** Method names, parameter names, and call chains reveal how the application processes data — an attacker can infer validation gaps, bypass conditions, or injection points.
-
-**4. Framework internals:** Servlet container details (Tomcat internals, Jersey dispatch paths) expose the infrastructure layer, enabling more sophisticated attacks against the underlying platform.
-
-The `GenericExceptionMapper` in this project maps `Throwable` — catching all unhandled exceptions — and uses `LOGGER.log(Level.SEVERE, ..., ex)` to record the full stack trace **server-side only** in the Tomcat console/logs. The client receives only a generic `500 Internal Server Error` message with no internal details. This is the "graceful degradation + observability" pattern from the Week 08 lecture.
-
----
-
-### Part 5 — Why Filters are Better Than Manual Logging
-
-The `LoggingFilter` implements both `ContainerRequestFilter` and `ContainerResponseFilter` in a single `@Provider` class, automatically logging every incoming request and outgoing response across the entire API.
-
-Manually inserting `LOGGER.info()` calls into every resource method would mean:
-- **Duplication:** The same boilerplate written in every method across `RoomResource`, `SensorResource`, and `SensorReadingResource`.
-- **Inconsistency:** Easy to forget on new endpoints, creating observability gaps.
-- **Coupling:** Resource methods mix business logic with infrastructure concerns, violating the Single Responsibility Principle.
-- **Maintenance overhead:** Changing the log format requires editing every resource class.
-
-Using a JAX-RS filter applies the logging concern once, at the edge of the request pipeline, to every request automatically — including future endpoints added later. As stated in the Week 09 lecture: *"By adding filters today, you are taking the first step towards building observable cloud systems."* In production, these logs would be directed into log aggregation tools like the ELK stack (Elasticsearch, Logstash, Kibana) or AWS CloudWatch for enterprise-level observability.
-=======
-# Smart-Campus
->>>>>>> 9ad64d4a74cd22545867a45364ae3af496661e95
